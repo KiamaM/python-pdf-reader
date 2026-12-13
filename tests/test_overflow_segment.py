@@ -34,3 +34,33 @@ def test_two_strings_in_abutting_cells_stay_apart(make_pdf, draw_table):
 
     table = read_table(make_pdf(page))
     assert table.rows == (("Alpha", "Beta", ""),)
+
+
+EVEN = [72.0, 192.0, 312.0, 432.0]
+
+
+def test_overflowing_cell_interleaved_with_its_neighbour_keeps_its_letters(
+    make_pdf, draw_table, width_of
+):
+    word = "Kiwi"
+
+    def page(p):
+        bottom = draw_table(p, 700, [["Name", "Note", "Code"]], EVEN)
+        _data_row(p, EVEN, bottom)
+        p.text(195 - width_of(word), bottom - 13, word)
+        p.text(190, bottom - 13, "Zed")
+
+    table = read_table(make_pdf(page))
+    assert table.rows == ((word, "Zed", ""),)
+
+
+def test_cells_that_do_not_overlap_are_unchanged(make_pdf, draw_table):
+    def page(p):
+        bottom = draw_table(p, 700, [["Name", "Note", "Code"]], EVEN)
+        _data_row(p, EVEN, bottom)
+        p.text(76, bottom - 13, "Kiwi")
+        p.text(200, bottom - 13, "Zed")
+        p.text(320, bottom - 13, "Q1")
+
+    table = read_table(make_pdf(page))
+    assert table.rows == (("Kiwi", "Zed", "Q1"),)

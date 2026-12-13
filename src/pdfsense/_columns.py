@@ -22,20 +22,21 @@ def iter_runs(line: Line, max_gap: float = 0.0) -> list[list[Glyph]]:
 
 
 def glyph_column(
-    prev: Glyph | None,
-    prev_col: int | None,
+    segment_col: int | None,
     glyph: Glyph,
     spans: Sequence[tuple[float, float]],
     slack: float,
 ) -> int:
     """Pick a column for ``glyph``.
 
-    A glyph drawn by the same text-show operation as the previous one stays in
-    that column, so text that overflows its cell is not split. Otherwise the
+    ``segment_col`` is the column already chosen for the glyph's text-show
+    operation on this line, if any: the first glyph of an operation decides its
+    column and the rest follow, so text that overflows its cell is not split,
+    even when it interleaves with a neighbouring cell's text. Otherwise the
     glyph centre decides, and a glyph outside every span goes to the nearest.
     """
-    if prev is not None and prev_col is not None and prev.segment == glyph.segment:
-        return prev_col
+    if segment_col is not None:
+        return segment_col
     found = column_for_x(glyph.cx, spans, slack)
     return found if found is not None else nearest_column(glyph.cx, spans)
 
@@ -45,12 +46,11 @@ def assign_glyphs(
 ) -> dict[int, list[Glyph]]:
     """Group the glyphs of one line by column index."""
     cells: dict[int, list[Glyph]] = {}
-    prev: Glyph | None = None
-    prev_col: int | None = None
+    by_segment: dict[int, int] = {}
     for glyph in line.glyphs:
-        col = glyph_column(prev, prev_col, glyph, spans, slack)
+        col = glyph_column(by_segment.get(glyph.segment), glyph, spans, slack)
+        by_segment.setdefault(glyph.segment, col)
         cells.setdefault(col, []).append(glyph)
-        prev, prev_col = glyph, col
     return cells
 
 

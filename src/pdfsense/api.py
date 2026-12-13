@@ -123,26 +123,43 @@ class _Assembler:
         self._parts = []
         self._reference = None
 
-    def add_page(self, items: Sequence[Paragraph | Chunk]) -> None:
-        """Feed one page's items in order."""
+    def _emit(self, paragraphs: Sequence[Paragraph]) -> None:
+        if self._options.include_text:
+            self.blocks.extend(paragraphs)
+
+    def add_page(self, items: Sequence[Paragraph | Chunk], titles: int = 0) -> None:
+        """Feed one page's items in order.
+
+        The first ``titles`` items are paragraphs drawn by a title band. They
+        never end an open table, and they are dropped when the table goes on.
+        """
         if not items:
             self.close()
             return
+        held: list[Paragraph] = []
         for position, item in enumerate(items):
             if isinstance(item, Paragraph):
+                if position < titles and self._open:
+                    held.append(item)
+                    continue
                 self.close()
-                if self._options.include_text:
-                    self.blocks.append(item)
+                self._emit(held)
+                held = []
+                self._emit([item])
             elif (
-                position == 0
+                position == len(held)
                 and self._open
                 and len(item.spans) == self._width
                 and item.grid == self._grid
             ):
+                held = []
                 self._continue(item)
             else:
                 self.close()
+                self._emit(held)
+                held = []
                 self._start(item)
+        self._emit(held)
 
 
 def _context(page: Page, options: ReadOptions, use_cells: bool) -> _footer.PageContext:
@@ -205,13 +222,14 @@ def read_pdf(
         )
         if use:
             bands = group_rect_bands(page.rects, opts.tolerances.band_ndigits)
-            items = _cells.page_items(page, bands, lines, opts)
+            items, titles = _cells.page_items(page, bands, lines, opts)
             carry = None
         else:
             items, carry = _text_grid.page_items(page, lines, opts, carry)
+            titles = 0
             if not items:
                 carry = None
-        assembler.add_page(items)
+        assembler.add_page(items, titles)
     assembler.close()
     return Document(tuple(assembler.blocks), count)
 

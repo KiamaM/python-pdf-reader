@@ -22,10 +22,14 @@ def _nearest(cy: float, bands: Sequence[Band]) -> int:
 
 def page_items(
     page: Page, bands: Sequence[Band], lines: Sequence[Line], options: ReadOptions
-) -> list[Paragraph | Chunk]:
-    """Return the paragraphs and the table chunk found on one page, top first."""
+) -> tuple[list[Paragraph | Chunk], int]:
+    """Return the page's paragraphs and table chunk, top first, and a title count.
+
+    The count is how many leading paragraphs come only from title bands; it is 0
+    when loose text above the table is mixed in.
+    """
     if not bands:
-        return list(paragraphs(lines, page.index, options.line_join))
+        return list(paragraphs(lines, page.index, options.line_join)), 0
     slack = options.tolerances.edge_slack_pt
     title_n = leading_title_count(
         [len(b.rects) for b in bands], options.skip_title_band
@@ -44,6 +48,7 @@ def page_items(
         )
     bound, loose = lines_by_band(lines, bands)
     pre: list[Line] = [ln for i in range(title_n) for ln in bound.get(i, [])]
+    titled = len(pre)
     post: list[Line] = []
     top, bottom = table_bands[0].y1, table_bands[-1].y0
     members: dict[int, list[Line]] = {
@@ -71,12 +76,12 @@ def page_items(
                     tuple(ln.text for ln in ordered),
                 )
             )
-    items: list[Paragraph | Chunk] = list(
-        paragraphs(pre, page.index, options.line_join)
-    )
+    head = paragraphs(pre, page.index, options.line_join)
+    titles = len(head) if len(pre) == titled else 0
+    items: list[Paragraph | Chunk] = list(head)
     if rows:
         items.append(
             Chunk(page.index, tuple(rows), band_columns(table_bands[0]), "cells")
         )
     items.extend(paragraphs(post, page.index, options.line_join))
-    return items
+    return items, titles
