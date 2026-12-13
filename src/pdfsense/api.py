@@ -170,7 +170,8 @@ def _context(page: Page, options: ReadOptions, use_cells: bool) -> _footer.PageC
         return _footer.PageContext(None, ())
     first = leading_title_count([len(b.rects) for b in bands], options.skip_title_band)
     origins = tuple(r.x0 for r in bands[first].rects)
-    return _footer.PageContext(min(b.y0 for b in bands), origins)
+    spans = tuple((b.y0, b.y1) for b in bands if len(b.rects) >= 2)
+    return _footer.PageContext(min(b.y0 for b in bands), origins, spans)
 
 
 def _check_pages(pages: Sequence[int] | None) -> None:

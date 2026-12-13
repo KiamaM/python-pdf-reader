@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ._model import Line, Page, glyph_text
+from ._model import Glyph, Line, Page, glyph_text
 from .options import FooterSpec
 
 _ZONE = 0.1
@@ -18,10 +18,12 @@ class PageContext:
 
     ``floor`` is the height of the lowest table row; ``None`` means derive it
     from the page's own text. ``origins`` are the left edges of the columns.
+    ``bands`` are the ``(bottom, top)`` heights of the table's row bands, top first.
     """
 
     floor: float | None
     origins: tuple[float, ...]
+    bands: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,47 +120,141 @@ def _in_zone(page: Page, cy: float) -> bool:
     return cy < _ZONE * page.height or cy > (1 - _ZONE) * page.height
 
 
-def repeated_lines(pages: Sequence[Page], min_pages: int) -> list[frozenset[int]]:
-    """Find text that repeats at the same height in the page margins.
+@dataclass(frozen=True)
+class _Run:
+    """Neighbouring text pieces of one size on one line, read as one phrase."""
 
-    A segment counts once per page; digits are ignored when comparing, so
-    "Page 1 of 3" and "Page 2 of 3" are the same text.
+    segs: frozenset[int]
+    text: str
+    cy: float
+    size: float
+    bound: bool
+    first: bool
+
+
+@dataclass(frozen=True)
+class _Piece:
+    x0: float
+    x1: float
+    seg: int
+    text: str
+    ink: tuple[Glyph, ...]
+
+
+Bands = Sequence[tuple[float, float]]
+
+
+def _make_run(group: Sequence[_Piece], size: float, bands: Bands, slack: float) -> _Run:
+    ink = [g for piece in group for g in piece.ink]
+    cy = sum(g.cy for g in ink) / len(ink)
+    hits = [i for i, (lo, hi) in enumerate(bands) if lo - slack <= cy <= hi + slack]
+    return _Run(
+        frozenset(piece.seg for piece in group),
+        " ".join(piece.text for piece in group),
+        cy,
+        size,
+        bool(hits),
+        0 in hits,
+    )
+
+
+def _line_pieces(line: Line) -> dict[float, list[_Piece]]:
+    by_size: dict[float, list[_Piece]] = {}
+    for seg, glyphs in line.segments():
+        ink = tuple(g for g in glyphs if not g.is_space)
+        if not ink:
+            continue
+        size = round(max(g.size for g in ink), 1)
+        piece = _Piece(
+            min(g.x0 for g in ink),
+            max(g.x1 for g in ink),
+            seg,
+            glyph_text(glyphs),
+            ink,
+        )
+        by_size.setdefault(size, []).append(piece)
+    return by_size
+
+
+def _chain(pieces: Sequence[_Piece], size: float) -> list[list[_Piece]]:
+    """Group pieces left to right while the gap to the one before is at most an em."""
+    groups: list[list[_Piece]] = []
+    right = 0.0
+    for piece in sorted(pieces, key=lambda p: p.x0):
+        if groups and piece.x0 - right <= size:
+            groups[-1].append(piece)
+            right = max(right, piece.x1)
+        else:
+            groups.append([piece])
+            right = piece.x1
+    return groups
+
+
+def _page_runs(page: Page, ctx: PageContext, slack: float) -> list[_Run]:
+    """Chain each line's text pieces of one size into runs."""
+    return [
+        _make_run(group, size, ctx.bands, slack)
+        for line in page.lines
+        for size, pieces in _line_pieces(line).items()
+        for group in _chain(pieces, size)
+    ]
+
+
+def _normal(text: str) -> str:
+    return re.sub(r"\d+", "#", " ".join(text.split()))
+
+
+def _key(run: _Run) -> tuple[str, int]:
+    return (_normal(run.text), round(run.cy))
+
+
+def _bottom(page: Page, run: _Run) -> bool:
+    return run.cy < _ZONE * page.height
+
+
+def _repeated_segments(
+    pages: Sequence[Page], runs: Sequence[Sequence[_Run]], min_pages: int
+) -> list[set[int]]:
+    """Find margin text that repeats at the same height on enough pages.
+
+    Table content is never a candidate: a run inside a table band whose size is
+    one the table itself uses. Digits are ignored when comparing, so "Page 1 of
+    3" and "Page 2 of 3" are the same text. Text of the same size on the same
+    bottom baseline as a repeated run goes too, whatever its words.
     """
-    seen: dict[tuple[str, float], set[int]] = {}
-    for page in pages:
-        for line in page.lines:
-            if not _in_zone(page, line.cy):
-                continue
-            for _, glyphs in line.segments():
-                text = re.sub(r"\d+", "#", " ".join(glyph_text(glyphs).split()))
-                seen.setdefault((text, round(line.cy)), set()).add(page.index)
-    keep = {key for key, where in seen.items() if len(where) >= min_pages}
-    result: list[frozenset[int]] = []
-    for page in pages:
-        segs: set[int] = set()
-        for line in page.lines:
-            if not _in_zone(page, line.cy):
-                continue
-            for seg, glyphs in line.segments():
-                text = re.sub(r"\d+", "#", " ".join(glyph_text(glyphs).split()))
-                if (text, round(line.cy)) in keep:
-                    segs.add(seg)
-        result.append(frozenset(segs))
+    table_sizes = {
+        r.size
+        for page, rs in zip(pages, runs, strict=True)
+        for r in rs
+        if r.bound and (r.first or not _in_zone(page, r.cy))
+    }
+    cands = [
+        [
+            r
+            for r in rs
+            if _in_zone(page, r.cy) and not (r.bound and r.size in table_sizes)
+        ]
+        for page, rs in zip(pages, runs, strict=True)
+    ]
+    seen: dict[tuple[str, int], set[int]] = {}
+    for page, rs in zip(pages, cands, strict=True):
+        for r in rs:
+            seen.setdefault(_key(r), set()).add(page.index)
+    result = [
+        {s for r in rs if len(seen[_key(r)]) >= min_pages for s in r.segs}
+        for rs in cands
+    ]
+    where: dict[tuple[int, float], set[int]] = {}
+    for page, rs in zip(pages, cands, strict=True):
+        for r in rs:
+            if _bottom(page, r) and len(seen[_key(r)]) >= min_pages:
+                where.setdefault((round(r.cy), r.size), set()).add(page.index)
+    keep = {pair for pair, on in where.items() if len(on) >= min_pages}
+    for page, rs, found in zip(pages, cands, result, strict=True):
+        for r in rs:
+            if _bottom(page, r) and (round(r.cy), r.size) in keep:
+                found.update(r.segs)
     return result
-
-
-def repeated_footer_lines(
-    pages: Sequence[Page], marked: Sequence[set[int]], min_pages: int
-) -> frozenset[float]:
-    """Return bottom-margin baselines that carry a footer on enough pages."""
-    where: dict[float, set[int]] = {}
-    for page, segs in zip(pages, marked, strict=True):
-        for line in page.lines:
-            if page.height * _ZONE > line.cy and any(
-                seg in segs for seg, _ in line.segments()
-            ):
-                where.setdefault(float(round(line.cy)), set()).add(page.index)
-    return frozenset(b for b, w in where.items() if len(w) >= min_pages)
 
 
 def detect(
@@ -179,20 +275,20 @@ def detect(
         for found, extra in zip(marked, geo, strict=True):
             found |= extra
     if spec.repeated and len(pages) >= spec.min_pages:
-        for found, extra in zip(
-            marked, repeated_lines(pages, spec.min_pages), strict=True
-        ):
+        runs = [
+            _page_runs(page, ctx, slack)
+            for page, ctx in zip(pages, contexts, strict=True)
+        ]
+        repeated = _repeated_segments(pages, runs, spec.min_pages)
+        for found, extra in zip(marked, repeated, strict=True):
             found |= extra
-    baselines = repeated_footer_lines(pages, marked, spec.min_pages)
     result: list[_PageFooter] = []
     for page, found in zip(pages, marked, strict=True):
-        here: set[float] = set()
-        for line in page.lines:
-            row = float(round(line.cy))
-            if row in baselines and page.height * _ZONE > line.cy:
-                found.update(seg for seg, _ in line.segments())
-            if any(seg in found for seg, _ in line.segments()):
-                here.add(row)
+        here = {
+            float(round(line.cy))
+            for line in page.lines
+            if any(seg in found for seg, _ in line.segments())
+        }
         result.append(_PageFooter(frozenset(found), frozenset(here)))
     return result
 
