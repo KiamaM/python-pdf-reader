@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling >= 1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pdfsense"
+version = "0.1.0"
+authors = [{name = "Daniel Kiama Muriithi"}]
+description = "Reads text-based PDFs the way a person or an LLM does, rejoining wrapped cells and table rows split across pages, as text, Markdown or rows."
+readme = "README.md"
+requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+license = "MIT"
+license-files = ["LICEN[CS]E*"]
+keywords = ["pdf", "table", "extraction", "markdown", "llm"]
+dependencies = ["pdfminer.six>=20260107,<20270101"]
+
+[project.urls]
+Homepage = "https://github.com/KiamaM/python-pdf-reader"
+Issues = "https://github.com/KiamaM/python-pdf-reader/issues"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[[tool.uv.index]]
+name = "testpypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"
+explicit = true
