@@ -44,7 +44,7 @@ def test_stitch_does_not_merge_across_a_none_page():
     head = row(2, ("", "c"))
     pages = [[tail], None, [head]]
     merged = stitch(pages, "fill", True, 0, " ")
-    assert [r.cells for page in merged if page for r in page] == [("a", "b"), ("", "c")]
+    assert [r.cells for r in merged] == [("a", "b"), ("", "c")]
 
 
 def test_a_text_only_page_splits_the_table_in_two(make_pdf, table_page):
