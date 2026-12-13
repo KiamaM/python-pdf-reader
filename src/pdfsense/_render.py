@@ -21,7 +21,9 @@ def record_keys(columns: Sequence[str]) -> list[str]:
     return keys
 
 
-def records(columns: Sequence[str], rows: Sequence[Sequence[str]]) -> list[dict[str, str]]:
+def records(
+    columns: Sequence[str], rows: Sequence[Sequence[str]]
+) -> list[dict[str, str]]:
     """Return one dict per row keyed by column name."""
     keys = record_keys(columns)
     return [dict(zip(keys, row, strict=False)) for row in rows]

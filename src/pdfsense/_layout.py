@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import io
 import os
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from pdfminer.converter import PDFPageAggregator
-from pdfminer.layout import LTChar, LTContainer, LTRect
+from pdfminer.layout import LAParams, LTChar, LTContainer, LTRect
 from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfexceptions import PDFException
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
@@ -49,7 +49,11 @@ class _SegmentAggregator(PDFPageAggregator):
     """
 
     def __init__(self, rsrcmgr: PDFResourceManager, undefined_glyph: str) -> None:
-        super().__init__(rsrcmgr, laparams=None)
+        # all_texts keeps text that sits inside figures; detect_vertical=False
+        # keeps a wrapped first glyph on its own horizontal line.
+        super().__init__(
+            rsrcmgr, laparams=LAParams(all_texts=True, detect_vertical=False)
+        )
         self._undefined_glyph = undefined_glyph
         self._segment = 0
         self._segments: dict[int, int] = {}
@@ -168,7 +172,7 @@ def _open(source: Source) -> Iterator[BinaryIO]:
 
 def load_pages(
     source: Source,
-    pages: Collection[int] | None,
+    pages: Sequence[int] | None,
     password: str,
     undefined_glyph: str,
 ) -> tuple[list[Page], int]:
